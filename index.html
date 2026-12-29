@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+    <meta charset="UTF-8">
+    <title>CYBER RUNNER TOP-DOWN | סייבר ראנר מלמעלה</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #05020a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            user-select: none;
+        }
+        canvas { display: block; }
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 25px;
+            right: 25px;
+            display: flex;
+            justify-content: space-between;
+            color: #00ffcc;
+            font-size: 22px;
+            font-weight: bold;
+            text-shadow: 0 0 10px #00ffcc;
+            pointer-events: none;
+        }
+        #overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(5, 2, 10, 0.85);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: #fff;
+            text-align: center;
+            direction: rtl;
+        }
+        h1 {
+            font-size: 50px;
+            color: #ff0055;
+            text-shadow: 0 0 25px #ff0055;
+            margin: 0 0 10px 0;
+        }
+        p {
+            font-size: 19px;
+            color: #00ffcc;
+            margin: 0 0 30px 0;
+            max-width: 80%;
+        }
+        button {
+            padding: 15px 45px;
+            font-size: 22px;
+            font-weight: bold;
+            background: #00ffcc;
+            color: #05020a;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            box-shadow: 0 0 20px #00ffcc;
+            transition: transform 0.1s;
+        }
+        button:hover {
+            background: #ffffff;
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body>
+    <div id="hud">
+        <div>SCORE | ניקוד: <span id="score">0</span></div>
+        <div>BEST | שיא: <span id="best">0</span></div>
+    </div>
+
+    <div id="overlay">
+        <h1>CYBER RUNNER</h1>
+        <p>מבט מלמעלה! השתמש בחצים (שמאלה ⬅️ / ימינה ➡️) או ברווח (⬆️) כדי לקפוץ מעל מחסומים אדומים!</p>
+        <button onclick="startGame()">START | התחל משחק</button>
+    </div>
+
+    <canvas id="c"></canvas>
+
+    <script>
+        const canvas = document.getElementById('c');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const bestEl = document.getElementById('best');
+        const overlay = document.getElementById('overlay');
+
+        let w, h, roadWidth, laneWidth, roadLeft;
+        function resize() {
+            w = canvas.width = window.innerWidth;
+            h = canvas.height = window.innerHeight;
+            roadWidth = Math.min(480, w * 0.85);
+            laneWidth = roadWidth / 3;
+            roadLeft = (w - roadWidth) / 2;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function beep(freq, dur, type = 'sine') {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(20, audioCtx.currentTime + dur);
+            gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + dur);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + dur);
+        }
+
+        let running = false;
+        let score = 0;
+        let best = localStorage.getItem('cyberTopDown_best') || 0;
+        bestEl.textContent = best;
+
+        let speed = 8;
+        let frame = 0;
+        let player = { lane: 1, x: 0, y: 0, z: 0, vz: 0, jumping: false };
+        let obstacles = [];
+
+        window.addEventListener('keydown', e => {
+            if (!running) return;
+            if ((e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') && player.lane > 0) {
+                player.lane--;
+                beep(300, 0.08);
+            }
+            if ((e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') && player.lane < 2) {
+                player.lane++;
+                beep(300, 0.08);
+            }
+            if ((e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || e.key === ' ') && !player.jumping) {
+                player.vz = 15;
+                player.jumping = true;
+                beep(550, 0.2, 'triangle');
+            }
+        });
+
+        function startGame() {
+            score = 0;
+            speed = 8;
+            frame = 0;
+            player = {
+                lane: 1,
+                x: roadLeft + laneWidth * 1.5,
+                y: h - 140,
+                z: 0,
+                vz: 0,
+                jumping: false
+            };
+            obstacles = [];
+            running = true;
+            overlay.style.display = 'none';
+            beep(600, 0.2);
+            loop();
+        }
+
+        function update() {
+            frame++;
+            score += Math.floor(speed / 4);
+            speed += 0.004;
+            scoreEl.textContent = score;
+
+            player.y = h - 140;
+            const targetX = roadLeft + (player.lane + 0.5) * laneWidth;
+            player.x += (targetX - player.x) * 0.25;
+
+            if (player.jumping) {
+                player.z += player.vz;
+                player.vz -= 0.9;
+                if (player.z <= 0) {
+                    player.z = 0;
+                    player.jumping = false;
+                }
+            }
+
+            if (frame % Math.max(25, Math.floor(65 - speed * 2)) === 0) {
+                const lane = Math.floor(Math.random() * 3);
+                const isHigh = Math.random() > 0.65; // קיר כתום גבוה שאי אפשר לקפוץ מעליו
+                obstacles.push({
+                    lane: lane,
+                    y: -60,
+                    h: 35,
+                    isHigh: isHigh,
+                    color: isHigh ? '#ff8800' : '#ff0055'
+                });
+            }
+
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                let o = obstacles[i];
+                o.y += speed;
+
+                const obsX = roadLeft + (o.lane + 0.5) * laneWidth;
+                if (Math.abs(player.y - o.y) < 35 && Math.abs(player.x - obsX) < laneWidth * 0.35) {
+                    // אם המכשול נמוך (אדום) והשחקן קופץ מספיק גבוה - עוברים מעליו
+                    if (o.isHigh || player.z < 20) {
+                        gameOver();
+                        return;
+                    }
+                }
+                if (o.y > h + 60) obstacles.splice(i, 1);
+            }
+        }
+
+        function gameOver() {
+            running = false;
+            beep(110, 0.5, 'sawtooth');
+            if (score > best) {
+                best = score;
+                localStorage.setItem('cyberTopDown_best', best);
+                bestEl.textContent = best;
+            }
+            overlay.querySelector('h1').textContent = 'GAME OVER | נפסלת';
+            overlay.querySelector('p').textContent = `ניקוד: ${score}  |  שיא: ${best}`;
+            overlay.querySelector('button').textContent = 'PLAY AGAIN | שחק שוב';
+            overlay.style.display = 'flex';
+        }
+
+        function draw() {
+            ctx.fillStyle = '#05020a';
+            ctx.fillRect(0, 0, w, h);
+
+            // כביש ראשי
+            ctx.fillStyle = '#0d081c';
+            ctx.fillRect(roadLeft, 0, roadWidth, h);
+
+            // קווי שוליים זוהרים
+            ctx.strokeStyle = '#00ffcc';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(roadLeft, 0); ctx.lineTo(roadLeft, h);
+            ctx.moveTo(roadLeft + roadWidth, 0); ctx.lineTo(roadLeft + roadWidth, h);
+            ctx.stroke();
+
+            // קווי הפרדה מקווקווים נעים בין המסלולים
+            ctx.strokeStyle = 'rgba(0, 255, 204, 0.35)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([35, 35]);
+            ctx.lineDashOffset = -(frame * speed);
+            for (let i = 1; i <= 2; i++) {
+                const lx = roadLeft + laneWidth * i;
+                ctx.beginPath();
+                ctx.moveTo(lx, 0);
+                ctx.lineTo(lx, h);
+                ctx.stroke();
+            }
+            ctx.setLineDash([]);
+
+            // מכשולים במבט מלמעלה
+            obstacles.forEach(o => {
+                const ox = roadLeft + (o.lane + 0.5) * laneWidth;
+                const ow = laneWidth * 0.72;
+                ctx.fillStyle = o.color;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = o.color;
+                ctx.fillRect(ox - ow / 2, o.y - o.h / 2, ow, o.h);
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(ox - ow / 2, o.y - o.h / 2, ow, o.h);
+                ctx.shadowBlur = 0;
+            });
+
+            // צל מתחת לחללית בזמן קפיצה
+            if (player.z > 0) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+                ctx.beginPath();
+                ctx.ellipse(player.x, player.y + 10, 22, 28, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // חללית השחקן במבט מלמעלה (גדלה בזמן קפיצה)
+            const scale = 1 + (player.z / 75);
+            ctx.save();
+            ctx.translate(player.x, player.y - player.z * 0.5);
+            ctx.scale(scale, scale);
+
+            ctx.fillStyle = '#00ffcc';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2;
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = '#00ffcc';
+
+            ctx.beginPath();
+            ctx.moveTo(0, -32);
+            ctx.lineTo(-24, 24);
+            ctx.lineTo(0, 12);
+            ctx.lineTo(24, 24);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        function loop() {
+            if (!running) return;
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+    </script>
+</body>
+</html>
